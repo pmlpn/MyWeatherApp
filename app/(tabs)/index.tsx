@@ -1,98 +1,213 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
+import React, { useEffect, useState } from "react";
+import { View, Text, StyleSheet, Image } from "react-native";
+import * as Notifications from "expo-notifications";
+import * as Device from "expo-device";
 
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+// Handle how notifications are displayed when the app is in the foreground.
+// Must be set once, before registering listeners or requesting tokens.
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldPlaySound: false,
+    shouldSetBadge: false,
+    shouldShowBanner: true,
+    shouldShowList: true,
+  }),
+});
 
-export default function HomeScreen() {
+
+export default function App() {
+  // Set up push notification handler
+  useEffect(() => {
+    const configurePushNotifications = async () => {
+      const { status: existingStatus } = await Notifications.getPermissionsAsync();
+      let finalStatus = existingStatus;
+      
+      if (existingStatus !== 'granted') {
+        const { status } = await Notifications.requestPermissionsAsync();
+        finalStatus = status;
+      }
+      
+      if (finalStatus !== 'granted') {
+        console.log('Failed to get push token for push notification!');
+        return;
+      }
+
+      try {
+        const token = await Notifications.getExpoPushTokenAsync({
+          projectId: "0544a8b3-822c-4cc4-927c-36002632bc6e"
+        });
+        console.log('Expo Push Token:', token.data);
+        
+        // Send this token to your backend
+        try {
+          await fetch('http://127.0.0.1:8000/register-device', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ token: token.data }),
+          });
+        } catch (error) {
+          console.log('Error sending token to backend:', error);
+        }
+      } catch (error) {
+        console.log('Error getting push token:', error);
+      }
+    };
+
+    configurePushNotifications();
+
+    // Handle received notifications
+    const notificationListener = Notifications.addNotificationReceivedListener(notification => {
+      console.log('Notification received:', notification);
+    });
+
+    // Clean up listeners
+    return () => {
+      notificationListener.remove();
+    };
+  }, []);
+
+  const [weather, setWeather] = useState({
+    city: "Manila",
+    temperature: 0,
+    condition: "Clear",
+    message: "It's a sunny day!",
+    lastUpdate: new Date(),
+  });
+
+  // Import local icons (use relative paths so Metro/bundler resolves them reliably)
+  const weatherIcons: Record<"Clear" | "Clouds" | "Rain" | "Thunderstorm", any> = {
+    Clear: require("../../assets/images/sunny.png"),
+    Clouds: require("../../assets/images/cloudy.png"),
+    Rain: require("../../assets/images/rain.png"),
+    Thunderstorm: require("../../assets/images/thunder.png"),
+  };
+
+  useEffect(() => {
+    const fetchWeather = async () => {
+      try {
+        const res = await fetch(
+          `https://api.openweathermap.org/data/2.5/weather?q=Manila&appid=5d9d4e05ec5c48b9c71efb980ca4632c&units=metric`
+        );
+
+        if (!res.ok) {
+          const text = await res.text();
+          console.error("Weather API error", res.status, text);
+          return;
+        }
+
+        const data = await res.json();
+
+        if (!data || !data.weather || !Array.isArray(data.weather) || !data.weather[0]) {
+          console.error("Unexpected weather API response", data);
+          return;
+        }
+
+        const condition = data.weather[0].main;
+        let message = "";
+
+        if (condition === "Clear") message = "It's a sunny day!";
+        else if (condition === "Clouds") message = "Mild clouds today";
+        else if (condition === "Rain") message = "Rain showers";
+        else if (condition === "Thunderstorm") message = "Heavy rain and thunder";
+        else message = "Weather update";
+
+        setWeather({
+          city: data.name || weather.city,
+          temperature: data.main && typeof data.main.temp === "number" ? Math.round(data.main.temp) : weather.temperature,
+          condition,
+          message,
+          lastUpdate: new Date(),
+        });
+      } catch (err) {
+        console.error("Fetch error in fetchWeather", err);
+      }
+    };
+
+    fetchWeather();
+    const interval = setInterval(fetchWeather, 5 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, []);
+
   return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+    <View style={styles.container}>
+      {/* Header */}
+      <Text style={styles.header}>Weather</Text>
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
+      {/* City */}
+      <Text style={styles.city}>{weather.city}</Text>
+
+      {/* Icon */}
+      <Image
+        source={weatherIcons[weather.condition as keyof typeof weatherIcons] || weatherIcons["Clear"]}
+        style={styles.icon}
+      />
+
+      {/* Temperature */}
+      <Text style={styles.temp}>{weather.temperature}°C</Text>
+
+      {/* Condition */}
+      <Text style={styles.condition}>{weather.condition}</Text>
+
+      {/* Message */}
+      <Text style={styles.message}>{weather.message}</Text>
+
+      {/* Last update */}
+      <Text style={styles.update}>
+        Last update:{" "}
+        {weather.lastUpdate.toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        })}{" "}
+        {weather.lastUpdate.toLocaleDateString()}
+      </Text>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  container: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#EAF6FF",
+    paddingTop: 50,
   },
-  stepContainer: {
-    gap: 8,
-    marginBottom: 8,
+  header: {
+    fontSize: 32,
+    fontWeight: "bold",
+    marginBottom: 10,
   },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
+  city: {
+    fontSize: 24,
+    marginBottom: 10,
+  },
+  icon: {
+    width: 100,
+    height: 100,
+    marginVertical: 10,
+  },
+  temp: {
+    fontSize: 48,
+    fontWeight: "bold",
+  },
+  condition: {
+    fontSize: 22,
+    marginTop: 5,
+  },
+  message: {
+    fontSize: 18,
+    marginVertical: 15,
+    color: "#555",
+  },
+  update: {
+    position: "absolute",
+    bottom: 20,
+    fontSize: 14,
+    color: "#777",
   },
 });
+
+
